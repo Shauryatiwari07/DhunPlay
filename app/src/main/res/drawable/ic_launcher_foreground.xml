@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer stylized soundwave bars + unified play triangle forming a crisp DhunPlay emblem -->
+    <path
+        android:pathData="M30,45 L30,63"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeColor="#A78BFA" />
+    <path
+        android:pathData="M39,35 L39,73"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeColor="#8B5CF6" />
+    <path
+        android:pathData="M49,33 L78,54 L49,75 Z"
+        android:strokeWidth="3.5"
+        android:strokeLineJoin="round"
+        android:strokeColor="#DDD6FE">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="49"
+                android:startY="33"
+                android:endX="78"
+                android:endY="75"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#A78BFA" />
+                <item android:offset="1.0" android:color="#6D28D9" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="amoled_black">#050508</color>
+    <color name="charcoal_surface">#0E0E14</color>
+    <color name="violet_primary">#7C4DFF</color>
+    <color name="violet_light">#A78BFA</color>
+</resources>

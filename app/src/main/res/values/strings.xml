@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DhunPlay</string>
+    <string name="app_tagline">All Your Music. One Experience.</string>
+    <string name="playback_channel_name">DhunPlay Playback</string>
+    <string name="playback_channel_desc">Controls for active local and authorized audio playback</string>
+</resources>
