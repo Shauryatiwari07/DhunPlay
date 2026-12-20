@@ -1,11 +1,13 @@
 package com.dhunplay.app.providers.spotify
 
 import com.dhunplay.app.core.common.sanitizeDisplayText
+import com.dhunplay.app.core.network.InMemoryCache
 import com.dhunplay.app.data.remote.OEmbedApiService
 import com.dhunplay.app.data.remote.SpotifyWebApiService
 import com.dhunplay.app.domain.model.MediaItem
 import com.dhunplay.app.domain.model.MediaResult
 import com.dhunplay.app.domain.model.MediaType
+import com.dhunplay.app.domain.model.PagedMediaResult
 import com.dhunplay.app.domain.model.PlaybackCapabilities
 import com.dhunplay.app.domain.model.ProviderType
 import com.dhunplay.app.domain.model.ResolutionError
@@ -28,6 +30,9 @@ class SpotifyProvider @Inject constructor(
 ) : MediaProvider {
 
     override val type: ProviderType = ProviderType.SPOTIFY
+
+    private val pagedCache = InMemoryCache<String, PagedMediaResult>(defaultTtlMs = 5 * 60 * 1000L)
+    private val metadataCache = InMemoryCache<String, ProviderMetadata>(defaultTtlMs = 10 * 60 * 1000L)
 
     override fun canHandle(url: String): Boolean {
         val result = UrlValidator.validate(url)
@@ -76,21 +81,18 @@ class SpotifyProvider @Inject constructor(
             capabilities = PlaybackCapabilities.externalOnly(
                 provider = ProviderType.SPOTIFY,
                 url = metadata.canonicalUrl,
-                summary = "Opens directly in Spotify. Direct streaming requires Spotify App Remote / Premium eligibility."
+                summary = "Plays through the official Spotify app. Full track selection requires Spotify Premium eligibility."
             )
         )
 
-        return if (!authManager.hasValidSession() && detected.mediaType == MediaType.PLAYLIST) {
-            MediaResult.ExternalOnly(
-                media = item,
-                reason = "Preview loaded via Spotify oEmbed. Open in Spotify to play, or connect your account in Settings for library access."
-            )
-        } else {
-            MediaResult.ExternalOnly(
-                media = item,
-                reason = "Spotify playback is handed off to the official Spotify app to respect licensing & account eligibility."
-            )
-        }
+        return MediaResult.ExternalOnly(
+            media = item,
+            reason = if (authManager.hasValidSession()) {
+                "Tap Play through Spotify to launch this item in the official Spotify app."
+            } else {
+                "Preview loaded via Spotify oEmbed. Tap Play through Spotify or sign in via Settings for library & discovery."
+            }
+        )
     }
 
     override suspend fun getMetadata(url: String): MetadataFetchResult {
@@ -101,14 +103,19 @@ class SpotifyProvider @Inject constructor(
         val detected = MediaTypeDetector.detect(validated)
         val canonicalUrl = buildCanonicalUrl(detected.mediaType, detected.externalId, validated.normalized)
 
-        // 1. Try authenticated Spotify Web API for full metadata when connected
+        metadataCache.get(canonicalUrl)?.let { return MetadataFetchResult.Success(it) }
+
+        // 1. Authenticated Spotify Web API when connected
         val token = authManager.getValidAccessToken()
         if (!token.isNullOrBlank() && detected.externalId != null) {
             val apiMeta = fetchFromWebApi(token, detected.mediaType, detected.externalId, canonicalUrl)
-            if (apiMeta != null) return MetadataFetchResult.Success(apiMeta)
+            if (apiMeta != null) {
+                metadataCache.put(canonicalUrl, apiMeta)
+                return MetadataFetchResult.Success(apiMeta)
+            }
         }
 
-        // 2. Public Spotify oEmbed endpoint (no OAuth token required!)
+        // 2. Public Spotify oEmbed endpoint (no OAuth token needed)
         val oEmbedUrl = "https://open.spotify.com/oembed?url=${URLEncoder.encode(canonicalUrl, "UTF-8")}"
         return try {
             val response = oEmbedApi.fetchOEmbed(oEmbedUrl)
@@ -117,17 +124,16 @@ class SpotifyProvider @Inject constructor(
                     val dto = response.body()!!
                     val fallbackId = detected.externalId ?: canonicalUrl.hashCode().toUInt().toString(16)
                     val title = sanitizeDisplayText(dto.title).ifBlank { "Spotify ${detected.mediaType.displayName}" }
-                    val artist = sanitizeDisplayText(dto.authorName)
-                        .ifBlank { "Spotify ${detected.mediaType.displayName}" }
-                    MetadataFetchResult.Success(
-                        ProviderMetadata(
-                            externalId = fallbackId,
-                            title = title,
-                            artist = artist,
-                            artworkUrl = dto.thumbnailUrl,
-                            canonicalUrl = canonicalUrl
-                        )
+                    val artist = sanitizeDisplayText(dto.authorName).ifBlank { "Spotify ${detected.mediaType.displayName}" }
+                    val meta = ProviderMetadata(
+                        externalId = fallbackId,
+                        title = title,
+                        artist = artist,
+                        artworkUrl = dto.thumbnailUrl,
+                        canonicalUrl = canonicalUrl
                     )
+                    metadataCache.put(canonicalUrl, meta)
+                    MetadataFetchResult.Success(meta)
                 }
                 response.code() in listOf(400, 404) -> MetadataFetchResult.Error(
                     ResolutionError.PrivateOrUnavailable("This Spotify link may be private, deleted, or unavailable."),
@@ -145,20 +151,30 @@ class SpotifyProvider @Inject constructor(
         PlaybackCapabilities.externalOnly(
             provider = ProviderType.SPOTIFY,
             url = media.sourceUrl,
-            summary = "Opens in the official Spotify app or web player."
+            summary = "Plays through the official Spotify app."
         )
 
-    suspend fun search(query: String, limit: Int = 12): Result<List<MediaItem>> {
+    suspend fun search(query: String, limit: Int = 12): Result<List<MediaItem>> =
+        searchPaged(query = query, limit = limit).map { it.items }
+
+    suspend fun searchPaged(
+        query: String,
+        offset: Int = 0,
+        limit: Int = 12
+    ): Result<PagedMediaResult> {
         val token = authManager.getValidAccessToken()
-            ?: return Result.failure(IllegalStateException("Connect your Spotify account in Settings or Spotify Hub to search."))
+            ?: return Result.failure(IllegalStateException("Connect your Spotify account in Settings to search Spotify."))
+
+        val cacheKey = "sp_search:${query.lowercase().trim()}:$offset:$limit"
+        pagedCache.get(cacheKey)?.let { return Result.success(it.copy(fromCache = true)) }
 
         return runCatching {
-            val response = webApi.search(bearer = "Bearer $token", query = query, limit = limit)
+            val response = webApi.search(bearer = "Bearer $token", query = query, limit = limit, offset = offset)
             if (!response.isSuccessful) {
                 if (response.code() == 401) authManager.disconnect()
                 throw IllegalStateException("Spotify search failed (HTTP ${response.code()}).")
             }
-            val body = response.body() ?: return@runCatching emptyList()
+            val body = response.body() ?: return@runCatching PagedMediaResult(emptyList())
             val results = mutableListOf<MediaItem>()
 
             body.tracks?.items.orEmpty().filterNotNull().forEach { t ->
@@ -178,7 +194,6 @@ class SpotifyProvider @Inject constructor(
                     capabilities = PlaybackCapabilities.externalOnly(ProviderType.SPOTIFY, url)
                 )
             }
-
             body.albums?.items.orEmpty().filterNotNull().forEach { a ->
                 val id = a.id ?: return@forEach
                 val url = a.externalUrls?.spotify ?: "https://open.spotify.com/album/$id"
@@ -194,7 +209,6 @@ class SpotifyProvider @Inject constructor(
                     capabilities = PlaybackCapabilities.externalOnly(ProviderType.SPOTIFY, url)
                 )
             }
-
             body.playlists?.items.orEmpty().filterNotNull().forEach { p ->
                 val id = p.id ?: return@forEach
                 val url = p.externalUrls?.spotify ?: "https://open.spotify.com/playlist/$id"
@@ -211,7 +225,6 @@ class SpotifyProvider @Inject constructor(
                     capabilities = PlaybackCapabilities.externalOnly(ProviderType.SPOTIFY, url)
                 )
             }
-
             body.artists?.items.orEmpty().filterNotNull().forEach { ar ->
                 val id = ar.id ?: return@forEach
                 val url = ar.externalUrls?.spotify ?: "https://open.spotify.com/artist/$id"
@@ -228,20 +241,34 @@ class SpotifyProvider @Inject constructor(
                 )
             }
 
-            results
+            val hasMore = !body.tracks?.next.isNullOrBlank() || !body.albums?.next.isNullOrBlank()
+            val paged = PagedMediaResult(
+                items = results,
+                nextPageToken = if (hasMore) (offset + limit).toString() else null,
+                hasMore = hasMore
+            )
+            pagedCache.put(cacheKey, paged)
+            paged
         }
     }
 
-    suspend fun getUserPlaylists(): Result<List<MediaItem>> {
+    suspend fun getUserPlaylists(): Result<List<MediaItem>> =
+        getUserPlaylistsPaged().map { it.items }
+
+    suspend fun getUserPlaylistsPaged(offset: Int = 0, limit: Int = 20): Result<PagedMediaResult> {
         val token = authManager.getValidAccessToken()
-            ?: return Result.success(emptyList())
+            ?: return Result.success(PagedMediaResult(emptyList()))
+        val cacheKey = "sp_playlists:$offset:$limit"
+        pagedCache.get(cacheKey)?.let { return Result.success(it.copy(fromCache = true)) }
+
         return runCatching {
-            val response = webApi.getUserPlaylists("Bearer $token")
+            val response = webApi.getUserPlaylists("Bearer $token", limit = limit, offset = offset)
             if (!response.isSuccessful) {
                 if (response.code() == 401) authManager.disconnect()
                 throw IllegalStateException("Could not load Spotify playlists (HTTP ${response.code()}).")
             }
-            response.body()?.items.orEmpty().filterNotNull().mapNotNull { p ->
+            val body = response.body()
+            val items = body?.items.orEmpty().filterNotNull().mapNotNull { p ->
                 val id = p.id ?: return@mapNotNull null
                 val url = p.externalUrls?.spotify ?: "https://open.spotify.com/playlist/$id"
                 MediaItem(
@@ -257,7 +284,68 @@ class SpotifyProvider @Inject constructor(
                     capabilities = PlaybackCapabilities.externalOnly(ProviderType.SPOTIFY, url)
                 )
             }
+            val hasMore = !body?.next.isNullOrBlank()
+            val paged = PagedMediaResult(
+                items = items,
+                nextPageToken = if (hasMore) (offset + limit).toString() else null,
+                hasMore = hasMore
+            )
+            pagedCache.put(cacheKey, paged)
+            paged
         }
+    }
+
+    suspend fun fetchNewReleases(
+        country: String? = null,
+        offset: Int = 0,
+        limit: Int = 12
+    ): Result<PagedMediaResult> {
+        val token = authManager.getValidAccessToken()
+            ?: return Result.success(PagedMediaResult(emptyList()))
+        val cacheKey = "sp_new:${country.orEmpty()}:$offset:$limit"
+        pagedCache.get(cacheKey)?.let { return Result.success(it.copy(fromCache = true)) }
+
+        return runCatching {
+            val response = webApi.getNewReleases(
+                bearer = "Bearer $token",
+                country = country,
+                limit = limit,
+                offset = offset
+            )
+            if (!response.isSuccessful) {
+                if (response.code() == 401) authManager.disconnect()
+                throw IllegalStateException("Could not load Spotify new releases (HTTP ${response.code()}).")
+            }
+            val albums = response.body()?.albums
+            val items = albums?.items.orEmpty().filterNotNull().mapNotNull { a ->
+                val id = a.id ?: return@mapNotNull null
+                val url = a.externalUrls?.spotify ?: "https://open.spotify.com/album/$id"
+                MediaItem(
+                    id = "spotify:album:$id",
+                    provider = ProviderType.SPOTIFY,
+                    externalId = id,
+                    mediaType = MediaType.ALBUM,
+                    title = sanitizeDisplayText(a.name),
+                    artist = a.artists.mapNotNull { it.name }.joinToString(", ").ifBlank { "Spotify Release" },
+                    artworkUrl = a.images.firstOrNull()?.url,
+                    sourceUrl = url,
+                    capabilities = PlaybackCapabilities.externalOnly(ProviderType.SPOTIFY, url)
+                )
+            }
+            val hasMore = !albums?.next.isNullOrBlank()
+            val paged = PagedMediaResult(
+                items = items,
+                nextPageToken = if (hasMore) (offset + limit).toString() else null,
+                hasMore = hasMore
+            )
+            pagedCache.put(cacheKey, paged)
+            paged
+        }
+    }
+
+    fun clearCache() {
+        pagedCache.clear()
+        metadataCache.clear()
     }
 
     private suspend fun fetchFromWebApi(

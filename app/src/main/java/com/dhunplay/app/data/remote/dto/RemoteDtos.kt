@@ -14,6 +14,7 @@ data class OEmbedResponseDto(
 
 // YouTube Data API v3 DTOs
 data class YouTubeSearchResponseDto(
+    @SerializedName("nextPageToken") val nextPageToken: String? = null,
     @SerializedName("items") val items: List<YouTubeSearchItemDto> = emptyList()
 )
 
@@ -47,17 +48,23 @@ data class YouTubeThumbnailDto(
 )
 
 data class YouTubeVideosResponseDto(
+    @SerializedName("nextPageToken") val nextPageToken: String? = null,
     @SerializedName("items") val items: List<YouTubeVideoItemDto> = emptyList()
 )
 
 data class YouTubeVideoItemDto(
     @SerializedName("id") val id: String? = null,
     @SerializedName("snippet") val snippet: YouTubeSnippetDto? = null,
-    @SerializedName("contentDetails") val contentDetails: YouTubeContentDetailsDto? = null
+    @SerializedName("contentDetails") val contentDetails: YouTubeContentDetailsDto? = null,
+    @SerializedName("status") val status: YouTubeVideoStatusDto? = null
 )
 
 data class YouTubeContentDetailsDto(
     @SerializedName("duration") val duration: String? = null
+)
+
+data class YouTubeVideoStatusDto(
+    @SerializedName("embeddable") val embeddable: Boolean? = true
 )
 
 // Spotify Web API DTOs
@@ -88,8 +95,15 @@ data class SpotifySearchResponseDto(
     @SerializedName("playlists") val playlists: SpotifyPagingDto<SpotifyPlaylistDto>? = null
 )
 
+data class SpotifyNewReleasesResponseDto(
+    @SerializedName("albums") val albums: SpotifyPagingDto<SpotifyAlbumDto>? = null
+)
+
 data class SpotifyPagingDto<T>(
-    @SerializedName("items") val items: List<T?> = emptyList()
+    @SerializedName("items") val items: List<T?> = emptyList(),
+    @SerializedName("next") val next: String? = null,
+    @SerializedName("offset") val offset: Int = 0,
+    @SerializedName("total") val total: Int = 0
 )
 
 data class SpotifyTrackDto(

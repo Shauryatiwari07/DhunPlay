@@ -2,6 +2,7 @@ package com.dhunplay.app.data.remote
 
 import com.dhunplay.app.data.remote.dto.OEmbedResponseDto
 import com.dhunplay.app.data.remote.dto.SpotifyAlbumDto
+import com.dhunplay.app.data.remote.dto.SpotifyNewReleasesResponseDto
 import com.dhunplay.app.data.remote.dto.SpotifyPagingDto
 import com.dhunplay.app.data.remote.dto.SpotifyPlaylistDto
 import com.dhunplay.app.data.remote.dto.SpotifyProfileDto
@@ -33,17 +34,20 @@ interface YouTubeApiService {
         @Query("type") type: String = "video,playlist,channel",
         @Query("maxResults") maxResults: Int = 15,
         @Query("videoCategoryId") videoCategoryId: String? = null,
+        @Query("regionCode") regionCode: String? = null,
+        @Query("pageToken") pageToken: String? = null,
         @Query("key") apiKey: String
     ): Response<YouTubeSearchResponseDto>
 
     @GET("youtube/v3/videos")
     suspend fun getVideos(
-        @Query("part") part: String = "snippet,contentDetails",
+        @Query("part") part: String = "snippet,contentDetails,status",
         @Query("id") ids: String? = null,
         @Query("chart") chart: String? = null,
         @Query("videoCategoryId") videoCategoryId: String? = null,
         @Query("regionCode") regionCode: String? = null,
-        @Query("maxResults") maxResults: Int = 15,
+        @Query("maxResults") maxResults: Int = 12,
+        @Query("pageToken") pageToken: String? = null,
         @Query("key") apiKey: String
     ): Response<YouTubeVideosResponseDto>
 }
@@ -77,15 +81,25 @@ interface SpotifyWebApiService {
     @GET("v1/me/playlists")
     suspend fun getUserPlaylists(
         @Header("Authorization") bearer: String,
-        @Query("limit") limit: Int = 20
+        @Query("limit") limit: Int = 20,
+        @Query("offset") offset: Int = 0
     ): Response<SpotifyPagingDto<SpotifyPlaylistDto>>
+
+    @GET("v1/browse/new-releases")
+    suspend fun getNewReleases(
+        @Header("Authorization") bearer: String,
+        @Query("country") country: String? = null,
+        @Query("limit") limit: Int = 12,
+        @Query("offset") offset: Int = 0
+    ): Response<SpotifyNewReleasesResponseDto>
 
     @GET("v1/search")
     suspend fun search(
         @Header("Authorization") bearer: String,
         @Query("q") query: String,
         @Query("type") type: String = "track,album,artist,playlist",
-        @Query("limit") limit: Int = 12
+        @Query("limit") limit: Int = 12,
+        @Query("offset") offset: Int = 0
     ): Response<SpotifySearchResponseDto>
 
     @GET("v1/tracks/{id}")

@@ -69,20 +69,17 @@ import com.dhunplay.app.core.designsystem.ProviderBadge
 import com.dhunplay.app.core.designsystem.dhunTextFieldColors
 import com.dhunplay.app.domain.model.MediaItem
 import com.dhunplay.app.domain.model.MediaResult
+import com.dhunplay.app.domain.model.PlaybackRouteDecision
 import com.dhunplay.app.domain.model.ProviderType
+import com.dhunplay.app.playback.ProviderPlaybackRouter
 
-/**
- * Clean Universal Link Player:
- * - Paste or receive shared links (ACTION_SEND / ACTION_VIEW)
- * - Auto-validates and identifies provider & media type
- * - ALWAYS shows media preview + capability check BEFORE any playback or handoff
- * - Zero immediate redirects!
- */
 @Composable
 fun UniversalLinkScreen(
     initialUrl: String? = null,
+    isSpotifyAppInstalled: Boolean = false,
+    isSpotifyPremium: Boolean = false,
     onConsumeInitialUrl: () -> Unit = {},
-    onOpenNowPlaying: () -> Unit,
+    onExecuteRoute: (PlaybackRouteDecision) -> Unit,
     onOpenFullPreview: (MediaItem) -> Unit,
     onAddToPlaylist: (MediaItem) -> Unit,
     onOpenSettings: () -> Unit,
@@ -121,13 +118,12 @@ fun UniversalLinkScreen(
             }
         }
 
-        // Input area
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = state.inputUrl,
                     onValueChange = viewModel::onInputChanged,
-                    placeholder = { Text("https://open.spotify.com/track/...") },
+                    placeholder = { Text("https://youtu.be/... or https://open.spotify.com/track/...") },
                     leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null, tint = accent.light) },
                     trailingIcon = {
                         if (state.inputUrl.isNotBlank()) {
@@ -193,7 +189,7 @@ fun UniversalLinkScreen(
             }
         }
 
-        // Result Preview (explicit user choice before play or handoff)
+        // Result Preview with provider-aware routing
         item {
             when (val res = state.resolverState) {
                 is ResolverUiState.Idle -> Unit
@@ -201,38 +197,38 @@ fun UniversalLinkScreen(
                 is ResolverUiState.Resolved -> {
                     when (val result = res.result) {
                         is MediaResult.Playable -> {
+                            val route = ProviderPlaybackRouter.route(result.media, isSpotifyAppInstalled, isSpotifyPremium)
                             LinkPreviewInlineCard(
                                 item = result.media,
-                                note = "Ready for native playback inside DhunPlay with background audio and lock-screen controls.",
+                                route = route,
+                                note = when (route) {
+                                    is PlaybackRouteDecision.PlayYouTubeEmbedded ->
+                                        "Ready to play inside DhunPlay via the official YouTube IFrame Player."
+                                    else -> "Ready for native playback with background audio and lock-screen controls."
+                                },
                                 isFavourite = result.media.id in state.favouriteIds,
-                                onPrimaryAction = {
-                                    viewModel.playItem(result.media)
-                                    onOpenNowPlaying()
-                                },
+                                onPrimaryAction = { onExecuteRoute(route) },
                                 onOpenDetails = { onOpenFullPreview(result.media) },
-                                onAddToQueue = {
-                                    if (viewModel.addToQueue(result.media)) {
-                                        Toast.makeText(context, "Added to queue", Toast.LENGTH_SHORT).show()
+                                onAddToQueue = if (result.media.capabilities.canPlayNatively) {
+                                    {
+                                        if (viewModel.addToQueue(result.media)) {
+                                            Toast.makeText(context, "Added to queue", Toast.LENGTH_SHORT).show()
+                                        }
                                     }
-                                },
+                                } else null,
                                 onToggleFavourite = { viewModel.toggleFavourite(result.media) },
                                 onAddToPlaylist = { onAddToPlaylist(result.media) },
                                 onShare = { ExternalAppLauncher.shareLink(context, result.media.title, result.media.sourceUrl) }
                             )
                         }
                         is MediaResult.ExternalOnly -> {
+                            val route = ProviderPlaybackRouter.route(result.media, isSpotifyAppInstalled, isSpotifyPremium)
                             LinkPreviewInlineCard(
                                 item = result.media,
-                                note = result.reason,
+                                route = route,
+                                note = if (route is PlaybackRouteDecision.PlayViaSpotify) route.reason else result.reason,
                                 isFavourite = result.media.id in state.favouriteIds,
-                                onPrimaryAction = {
-                                    viewModel.recordExternalOpen(result.media)
-                                    ExternalAppLauncher.openUrl(
-                                        context,
-                                        result.media.capabilities.externalOpenUrl ?: result.media.sourceUrl,
-                                        result.media.capabilities.externalPackageName
-                                    )
-                                },
+                                onPrimaryAction = { onExecuteRoute(route) },
                                 onOpenDetails = { onOpenFullPreview(result.media) },
                                 onAddToQueue = null,
                                 onToggleFavourite = { viewModel.toggleFavourite(result.media) },
@@ -240,44 +236,35 @@ fun UniversalLinkScreen(
                                 onShare = { ExternalAppLauncher.shareLink(context, result.media.title, result.media.sourceUrl) }
                             )
                         }
-                        is MediaResult.AuthenticationRequired -> {
-                            ErrorStateCard(
-                                title = "Sign in required",
-                                message = result.reason,
-                                retryLabel = "Open Settings",
-                                onRetry = onOpenSettings
-                            )
-                        }
-                        is MediaResult.Unsupported -> {
-                            ErrorStateCard(
-                                title = result.error.userTitle,
-                                message = result.error.userMessage,
-                                retryLabel = null,
-                                onRetry = null
-                            )
-                        }
-                        is MediaResult.Unavailable -> {
-                            ErrorStateCard(
-                                title = result.error.userTitle,
-                                message = result.error.userMessage,
-                                retryLabel = "Open Original Link",
-                                onRetry = { ExternalAppLauncher.openUrl(context, result.url) }
-                            )
-                        }
-                        is MediaResult.Failed -> {
-                            ErrorStateCard(
-                                title = result.error.userTitle,
-                                message = result.error.userMessage,
-                                retryLabel = if (result.retryable) "Retry" else null,
-                                onRetry = if (result.retryable) viewModel::resolveCurrentInput else null
-                            )
-                        }
+                        is MediaResult.AuthenticationRequired -> ErrorStateCard(
+                            title = "Sign in required",
+                            message = result.reason,
+                            retryLabel = "Open Settings",
+                            onRetry = onOpenSettings
+                        )
+                        is MediaResult.Unsupported -> ErrorStateCard(
+                            title = result.error.userTitle,
+                            message = result.error.userMessage,
+                            retryLabel = null,
+                            onRetry = null
+                        )
+                        is MediaResult.Unavailable -> ErrorStateCard(
+                            title = result.error.userTitle,
+                            message = result.error.userMessage,
+                            retryLabel = "Open Original Link",
+                            onRetry = { ExternalAppLauncher.openUrl(context, result.url) }
+                        )
+                        is MediaResult.Failed -> ErrorStateCard(
+                            title = result.error.userTitle,
+                            message = result.error.userMessage,
+                            retryLabel = if (result.retryable) "Retry" else null,
+                            onRetry = if (result.retryable) viewModel::resolveCurrentInput else null
+                        )
                     }
                 }
             }
         }
 
-        // Recent Links
         if (state.recentLinks.isNotEmpty()) {
             item {
                 Row(
@@ -338,6 +325,7 @@ fun UniversalLinkScreen(
 @Composable
 private fun LinkPreviewInlineCard(
     item: MediaItem,
+    route: PlaybackRouteDecision,
     note: String,
     isFavourite: Boolean,
     onPrimaryAction: () -> Unit,
@@ -348,6 +336,8 @@ private fun LinkPreviewInlineCard(
     onShare: () -> Unit
 ) {
     val providerColor = DhunColors.forProvider(item.provider)
+    val playsInApp = route is PlaybackRouteDecision.PlayMedia3Local || route is PlaybackRouteDecision.PlayYouTubeEmbedded
+
     DhunCard(
         onClick = onOpenDetails,
         backgroundColor = DhunColors.SurfaceDark,
@@ -388,14 +378,13 @@ private fun LinkPreviewInlineCard(
                 }
             }
 
-            CapabilityBadge(canPlayNatively = item.capabilities.canPlayNatively, provider = item.provider)
-
+            CapabilityBadge(canPlayNatively = playsInApp, provider = item.provider)
             Text(text = note, style = MaterialTheme.typography.bodySmall, color = DhunColors.TextSecondary)
 
             DhunPrimaryButton(
-                text = if (item.capabilities.canPlayNatively) "Play Now" else "Open in ${item.provider.displayName}",
-                icon = if (item.capabilities.canPlayNatively) Icons.Rounded.PlayArrow else Icons.AutoMirrored.Outlined.OpenInNew,
-                containerColor = if (item.capabilities.canPlayNatively) LocalDhunAccent.current.primary else providerColor,
+                text = route.actionLabel,
+                icon = if (playsInApp || route is PlaybackRouteDecision.PlayViaSpotify) Icons.Rounded.PlayArrow else Icons.AutoMirrored.Outlined.OpenInNew,
+                containerColor = if (route is PlaybackRouteDecision.PlayMedia3Local) LocalDhunAccent.current.primary else providerColor,
                 onClick = onPrimaryAction,
                 modifier = Modifier.fillMaxWidth()
             )

@@ -49,22 +49,32 @@ import com.dhunplay.app.core.designsystem.LocalDhunAccent
 import com.dhunplay.app.core.designsystem.ProviderBadge
 import com.dhunplay.app.domain.model.MediaItem
 import com.dhunplay.app.domain.model.MediaType
+import com.dhunplay.app.domain.model.PlaybackRouteDecision
+import com.dhunplay.app.playback.ProviderPlaybackRouter
 
 @Composable
 fun LinkPreviewScreen(
     item: MediaItem,
     isFavourite: Boolean,
+    isSpotifyAppInstalled: Boolean,
+    isSpotifyPremium: Boolean,
     onBack: () -> Unit,
-    onPlayNative: (MediaItem) -> Unit,
+    onExecuteRoute: (PlaybackRouteDecision) -> Unit,
     onAddToQueue: (MediaItem) -> Boolean,
     onToggleFavourite: (MediaItem) -> Unit,
-    onAddToPlaylist: (MediaItem) -> Unit,
-    onRecordExternalOpen: (MediaItem) -> Unit
+    onAddToPlaylist: (MediaItem) -> Unit
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val providerColor = DhunColors.forProvider(item.provider)
     val aspect = if (item.mediaType == MediaType.VIDEO) 16f / 9f else 1.1f
+
+    val route = ProviderPlaybackRouter.route(
+        item = item,
+        isSpotifyAppInstalled = isSpotifyAppInstalled,
+        isSpotifyPremium = isSpotifyPremium
+    )
+    val playsInApp = route is PlaybackRouteDecision.PlayMedia3Local || route is PlaybackRouteDecision.PlayYouTubeEmbedded
 
     Box(
         modifier = Modifier
@@ -125,26 +135,28 @@ fun LinkPreviewScreen(
                 }
             }
 
-            CapabilityBadge(canPlayNatively = item.capabilities.canPlayNatively, provider = item.provider)
+            CapabilityBadge(canPlayNatively = playsInApp, provider = item.provider)
 
+            // Primary provider-aware action (Play in DhunPlay / Play through Spotify / Open in <Provider>)
             DhunPrimaryButton(
-                text = if (item.capabilities.canPlayNatively) "Play Now" else "Open in ${item.provider.displayName}",
-                icon = if (item.capabilities.canPlayNatively) Icons.Rounded.PlayArrow else Icons.AutoMirrored.Outlined.OpenInNew,
-                containerColor = if (item.capabilities.canPlayNatively) LocalDhunAccent.current.primary else providerColor,
-                onClick = {
-                    if (item.capabilities.canPlayNatively) {
-                        onPlayNative(item)
-                    } else {
-                        onRecordExternalOpen(item)
-                        ExternalAppLauncher.openUrl(
-                            context,
-                            item.capabilities.externalOpenUrl ?: item.sourceUrl,
-                            item.capabilities.externalPackageName
-                        )
-                    }
-                },
+                text = route.actionLabel,
+                icon = if (playsInApp || route is PlaybackRouteDecision.PlayViaSpotify) Icons.Rounded.PlayArrow else Icons.AutoMirrored.Outlined.OpenInNew,
+                containerColor = if (route is PlaybackRouteDecision.PlayMedia3Local) LocalDhunAccent.current.primary else providerColor,
+                onClick = { onExecuteRoute(route) },
                 modifier = Modifier.fillMaxWidth()
             )
+
+            // Secondary explicit "Open in <Provider>" when playing inside embedded YouTube player
+            if (route is PlaybackRouteDecision.PlayYouTubeEmbedded) {
+                DhunOutlinedButton(
+                    text = "Open in YouTube",
+                    icon = Icons.AutoMirrored.Outlined.OpenInNew,
+                    onClick = {
+                        ExternalAppLauncher.openUrl(context, item.sourceUrl, item.provider.officialPackage)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 DhunOutlinedButton(
@@ -176,8 +188,18 @@ fun LinkPreviewScreen(
 
             DhunCard {
                 Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Playback availability", style = MaterialTheme.typography.titleSmall, color = DhunColors.TextPrimary)
-                    Text(item.capabilities.capabilitySummary, style = MaterialTheme.typography.bodySmall, color = DhunColors.TextSecondary)
+                    Text("Playback details", style = MaterialTheme.typography.titleSmall, color = DhunColors.TextPrimary)
+                    Text(
+                        when (route) {
+                            is PlaybackRouteDecision.PlayMedia3Local -> item.capabilities.capabilitySummary
+                            is PlaybackRouteDecision.PlayYouTubeEmbedded ->
+                                "Plays inside DhunPlay via the official YouTube IFrame Player. If the owner blocks embedding, tap Open in YouTube."
+                            is PlaybackRouteDecision.PlayViaSpotify -> route.reason
+                            is PlaybackRouteDecision.OpenExternally -> route.reason
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DhunColors.TextSecondary
+                    )
                     if (!item.description.isNullOrBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Text(item.description, style = MaterialTheme.typography.bodySmall, color = DhunColors.TextMuted)

@@ -54,12 +54,14 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.dhunplay.app.core.common.ExternalAppLauncher
 import com.dhunplay.app.core.designsystem.DhunColors
 import com.dhunplay.app.core.designsystem.LocalDhunAccent
 import com.dhunplay.app.core.designsystem.PlaylistPickerSheet
 import com.dhunplay.app.data.local.PreferencesManager
 import com.dhunplay.app.data.repository.LibraryRepository
 import com.dhunplay.app.domain.model.MediaItem
+import com.dhunplay.app.domain.model.PlaybackRouteDecision
 import com.dhunplay.app.domain.model.PlaybackState
 import com.dhunplay.app.domain.model.Playlist
 import com.dhunplay.app.domain.model.UserPreferences
@@ -70,10 +72,16 @@ import com.dhunplay.app.feature.library.PlaylistDetailScreen
 import com.dhunplay.app.feature.onboarding.OnboardingScreen
 import com.dhunplay.app.feature.player.MiniPlayer
 import com.dhunplay.app.feature.player.NowPlayingScreen
+import com.dhunplay.app.feature.player.YouTubeEmbeddedPlayerSheet
 import com.dhunplay.app.feature.preview.LinkPreviewScreen
 import com.dhunplay.app.feature.settings.SettingsScreen
 import com.dhunplay.app.feature.universal.UniversalLinkScreen
+import com.dhunplay.app.playback.ProviderPlaybackRouter
+import com.dhunplay.app.playback.SpotifyPlaybackCapabilities
+import com.dhunplay.app.playback.SpotifyPlaybackController
 import com.dhunplay.app.playback.UnifiedPlayerManager
+import com.dhunplay.app.playback.YouTubePlayerController
+import com.dhunplay.app.playback.YouTubePlayerState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -102,7 +110,6 @@ private data class BottomNavTab(
     val unselectedIcon: ImageVector
 )
 
-/** Exactly 4 primary navigation destinations (Settings is top-bar only; Search lives in Explore). */
 private val BOTTOM_TABS = listOf(
     BottomNavTab(DhunRoute.Home.route, "Home", Icons.Rounded.Home, Icons.Outlined.Home),
     BottomNavTab(DhunRoute.Explore.route, "Explore", Icons.Rounded.Explore, Icons.Outlined.Explore),
@@ -113,6 +120,8 @@ private val BOTTOM_TABS = listOf(
 @HiltViewModel
 class AppShellViewModel @Inject constructor(
     val playerManager: UnifiedPlayerManager,
+    val youTubePlayerController: YouTubePlayerController,
+    val spotifyPlaybackController: SpotifyPlaybackController,
     private val preferencesManager: PreferencesManager,
     private val libraryRepository: LibraryRepository
 ) : ViewModel() {
@@ -121,6 +130,8 @@ class AppShellViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences())
 
     val playbackState: StateFlow<PlaybackState> = playerManager.playbackState
+    val youTubeState: StateFlow<YouTubePlayerState> = youTubePlayerController.state
+    val youTubePendingCommand: StateFlow<String?> = youTubePlayerController.pendingJsCommand
 
     val playlists: StateFlow<List<Playlist>> = libraryRepository.observePlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -133,6 +144,43 @@ class AppShellViewModel @Inject constructor(
 
     init {
         playerManager.ensureConnected()
+    }
+
+    fun spotifyCapabilities(): SpotifyPlaybackCapabilities =
+        spotifyPlaybackController.checkCapabilities()
+
+    fun executeRoute(
+        decision: PlaybackRouteDecision,
+        onOpenLocalPlayer: () -> Unit,
+        onExternalFallback: (url: String, pkg: String?) -> Unit
+    ) {
+        when (decision) {
+            is PlaybackRouteDecision.PlayMedia3Local -> {
+                youTubePlayerController.close()
+                playerManager.playItem(decision.media)
+                onOpenLocalPlayer()
+            }
+            is PlaybackRouteDecision.PlayYouTubeEmbedded -> {
+                // Pause local Media3 audio cleanly when starting embedded YouTube video
+                if (playbackState.value.isPlaying) {
+                    playerManager.togglePlayPause()
+                }
+                if (!decision.videoId.isNullOrBlank()) {
+                    youTubePlayerController.openVideo(decision.media, decision.videoId)
+                } else if (!decision.playlistId.isNullOrBlank()) {
+                    youTubePlayerController.openPlaylist(decision.media, decision.playlistId)
+                }
+                viewModelScope.launch { libraryRepository.recordHistory(decision.media, "PLAYED") }
+            }
+            is PlaybackRouteDecision.PlayViaSpotify -> {
+                spotifyPlaybackController.playOrOpen(decision.media, decision.spotifyUri)
+                viewModelScope.launch { libraryRepository.recordHistory(decision.media, "OPENED_EXTERNAL") }
+            }
+            is PlaybackRouteDecision.OpenExternally -> {
+                onExternalFallback(decision.url, decision.packageName)
+                viewModelScope.launch { libraryRepository.recordHistory(decision.media, "OPENED_EXTERNAL") }
+            }
+        }
     }
 
     fun setPreviewItem(item: MediaItem) {
@@ -157,10 +205,6 @@ class AppShellViewModel @Inject constructor(
             libraryRepository.addToPlaylist(id, media)
         }
     }
-
-    fun recordExternalOpen(item: MediaItem) {
-        viewModelScope.launch { libraryRepository.recordHistory(item, "OPENED_EXTERNAL") }
-    }
 }
 
 @Composable
@@ -175,6 +219,8 @@ fun DhunPlayApp(
 ) {
     val prefs by shellViewModel.preferences.collectAsStateWithLifecycle()
     val playbackState by shellViewModel.playbackState.collectAsStateWithLifecycle()
+    val ytState by shellViewModel.youTubeState.collectAsStateWithLifecycle()
+    val ytPendingCmd by shellViewModel.youTubePendingCommand.collectAsStateWithLifecycle()
     val playlists by shellViewModel.playlists.collectAsStateWithLifecycle()
     val favouriteIds by shellViewModel.favouriteIds.collectAsStateWithLifecycle()
     val previewItem by shellViewModel.previewItem.collectAsStateWithLifecycle()
@@ -190,6 +236,8 @@ fun DhunPlayApp(
     var libraryInitialTab by remember { mutableIntStateOf(0) }
     var playlistPickerTarget by remember { mutableStateOf<MediaItem?>(null) }
 
+    val spotifyCaps = remember(currentRoute) { shellViewModel.spotifyCapabilities() }
+
     fun navigateTopTab(route: String) {
         if (currentRoute != route) {
             navController.navigate(route) {
@@ -200,7 +248,19 @@ fun DhunPlayApp(
         }
     }
 
-    // Shared links open Link Player and resolve into preview (never immediate redirect)
+    fun handleRoute(decision: PlaybackRouteDecision) {
+        shellViewModel.executeRoute(
+            decision = decision,
+            onOpenLocalPlayer = {
+                openQueueOnExpand = false
+                showNowPlaying = true
+            },
+            onExternalFallback = { url, pkg ->
+                ExternalAppLauncher.openUrl(context, url, pkg)
+            }
+        )
+    }
+
     LaunchedEffect(sharedUrl) {
         if (!sharedUrl.isNullOrBlank()) {
             pendingLinkUrl = sharedUrl
@@ -279,9 +339,14 @@ fun DhunPlayApp(
                         shellViewModel.setPreviewItem(item)
                         navController.navigate(DhunRoute.LinkPreview.route)
                     },
-                    onOpenNowPlaying = {
-                        openQueueOnExpand = false
-                        showNowPlaying = true
+                    onPlayRoute = { item ->
+                        handleRoute(
+                            ProviderPlaybackRouter.route(
+                                item = item,
+                                isSpotifyAppInstalled = spotifyCaps.isAppInstalled,
+                                isSpotifyPremium = spotifyCaps.isPremiumEligible
+                            )
+                        )
                     },
                     onOpenLinkPlayer = { navigateTopTab(DhunRoute.LinkPlayer.route) },
                     onAddToPlaylist = { playlistPickerTarget = it }
@@ -291,11 +356,10 @@ fun DhunPlayApp(
             composable(DhunRoute.LinkPlayer.route) {
                 UniversalLinkScreen(
                     initialUrl = pendingLinkUrl,
+                    isSpotifyAppInstalled = spotifyCaps.isAppInstalled,
+                    isSpotifyPremium = spotifyCaps.isPremiumEligible,
                     onConsumeInitialUrl = { pendingLinkUrl = null },
-                    onOpenNowPlaying = {
-                        openQueueOnExpand = false
-                        showNowPlaying = true
-                    },
+                    onExecuteRoute = ::handleRoute,
                     onOpenFullPreview = { item ->
                         shellViewModel.setPreviewItem(item)
                         navController.navigate(DhunRoute.LinkPreview.route)
@@ -341,16 +405,13 @@ fun DhunPlayApp(
                     LinkPreviewScreen(
                         item = item,
                         isFavourite = item.id in favouriteIds,
+                        isSpotifyAppInstalled = spotifyCaps.isAppInstalled,
+                        isSpotifyPremium = spotifyCaps.isPremiumEligible,
                         onBack = { navController.popBackStack() },
-                        onPlayNative = { media ->
-                            shellViewModel.playerManager.playItem(media)
-                            openQueueOnExpand = false
-                            showNowPlaying = true
-                        },
+                        onExecuteRoute = ::handleRoute,
                         onAddToQueue = { shellViewModel.playerManager.addToQueue(it) },
                         onToggleFavourite = shellViewModel::toggleFavourite,
-                        onAddToPlaylist = { playlistPickerTarget = it },
-                        onRecordExternalOpen = shellViewModel::recordExternalOpen
+                        onAddToPlaylist = { playlistPickerTarget = it }
                     )
                 }
             }
@@ -376,7 +437,7 @@ fun DhunPlayApp(
             }
         }
 
-        // Persistent Mini-Player + 4-Tab Navigation Bar
+        // Persistent Mini-Player + 4-Tab Bottom Navigation Bar
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -384,7 +445,7 @@ fun DhunPlayApp(
                 .navigationBarsPadding()
         ) {
             AnimatedVisibility(
-                visible = playbackState.hasMedia && !showNowPlaying,
+                visible = playbackState.hasMedia && !showNowPlaying && !ytState.isVisible,
                 enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                 exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
             ) {
@@ -405,7 +466,7 @@ fun DhunPlayApp(
                 }
             }
 
-            if (isPrimaryTab) {
+            if (isPrimaryTab && !ytState.isVisible) {
                 HorizontalDivider(color = DhunColors.BorderSubtle)
                 NavigationBar(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -444,8 +505,25 @@ fun DhunPlayApp(
             }
         }
 
+        // In-App Official YouTube IFrame Player Overlay
         AnimatedVisibility(
-            visible = showNowPlaying,
+            visible = ytState.isVisible,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+        ) {
+            YouTubeEmbeddedPlayerSheet(
+                state = ytState,
+                pendingJsCommand = ytPendingCmd,
+                controller = shellViewModel.youTubePlayerController,
+                isFavourite = ytState.activeMedia?.id in favouriteIds,
+                onToggleFavourite = shellViewModel::toggleFavourite,
+                onClose = shellViewModel.youTubePlayerController::close
+            )
+        }
+
+        // Full-screen Media3 Local Now Playing Overlay
+        AnimatedVisibility(
+            visible = showNowPlaying && !ytState.isVisible,
             enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
         ) {
