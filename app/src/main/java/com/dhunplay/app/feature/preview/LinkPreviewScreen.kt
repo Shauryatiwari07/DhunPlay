@@ -14,28 +14,25 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.PlaylistAdd
-import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -48,8 +45,10 @@ import com.dhunplay.app.core.designsystem.DhunCard
 import com.dhunplay.app.core.designsystem.DhunColors
 import com.dhunplay.app.core.designsystem.DhunOutlinedButton
 import com.dhunplay.app.core.designsystem.DhunPrimaryButton
+import com.dhunplay.app.core.designsystem.LocalDhunAccent
 import com.dhunplay.app.core.designsystem.ProviderBadge
 import com.dhunplay.app.domain.model.MediaItem
+import com.dhunplay.app.domain.model.MediaType
 
 @Composable
 fun LinkPreviewScreen(
@@ -64,7 +63,8 @@ fun LinkPreviewScreen(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    val accent = DhunColors.forProvider(item.provider)
+    val providerColor = DhunColors.forProvider(item.provider)
+    val aspect = if (item.mediaType == MediaType.VIDEO) 16f / 9f else 1.1f
 
     Box(
         modifier = Modifier
@@ -72,7 +72,7 @@ fun LinkPreviewScreen(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        accent.copy(alpha = 0.22f),
+                        providerColor.copy(alpha = 0.16f),
                         DhunColors.AmoledBlack,
                         DhunColors.AmoledBlack
                     )
@@ -84,8 +84,8 @@ fun LinkPreviewScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(top = 14.dp, bottom = 120.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .padding(top = 12.dp, bottom = 120.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -95,7 +95,7 @@ fun LinkPreviewScreen(
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = DhunColors.TextPrimary)
                 }
-                Text("Link Preview", style = MaterialTheme.typography.titleMedium, color = DhunColors.TextPrimary)
+                Text("Preview", style = MaterialTheme.typography.titleMedium, color = DhunColors.TextPrimary)
                 IconButton(onClick = { ExternalAppLauncher.shareLink(context, item.title, item.sourceUrl) }) {
                     Icon(Icons.Outlined.Share, contentDescription = "Share", tint = DhunColors.TextPrimary)
                 }
@@ -106,47 +106,31 @@ fun LinkPreviewScreen(
                 contentDescription = item.title,
                 provider = item.provider,
                 mediaType = item.mediaType,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1.15f),
-                cornerRadius = 24.dp
+                modifier = Modifier.fillMaxWidth().aspectRatio(aspect),
+                cornerRadius = 12.dp
             )
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     ProviderBadge(item.provider)
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = DhunColors.SurfaceElevated
-                    ) {
-                        Text(
-                            item.mediaType.displayName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DhunColors.TextSecondary,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
+                    Text(item.mediaType.displayName, style = MaterialTheme.typography.labelMedium, color = DhunColors.TextSecondary)
                     if (item.durationMs > 0L) {
-                        Text(
-                            formatDuration(item.durationMs),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = DhunColors.TextMuted
-                        )
+                        Text("· ${formatDuration(item.durationMs)}", style = MaterialTheme.typography.labelMedium, color = DhunColors.TextMuted)
                     }
                 }
                 Text(item.title, style = MaterialTheme.typography.headlineMedium, color = DhunColors.TextPrimary)
                 Text(item.artist, style = MaterialTheme.typography.titleMedium, color = DhunColors.TextSecondary)
                 if (!item.album.isNullOrBlank()) {
-                    Text("Album: ${item.album}", style = MaterialTheme.typography.bodyMedium, color = DhunColors.TextMuted)
+                    Text(item.album, style = MaterialTheme.typography.bodySmall, color = DhunColors.TextMuted)
                 }
             }
 
             CapabilityBadge(canPlayNatively = item.capabilities.canPlayNatively, provider = item.provider)
 
             DhunPrimaryButton(
-                text = if (item.capabilities.canPlayNatively) "Play in DhunPlay" else "Open in ${item.provider.displayName}",
-                icon = if (item.capabilities.canPlayNatively) Icons.Rounded.PlayArrow else Icons.Outlined.OpenInNew,
-                containerColor = if (item.capabilities.canPlayNatively) DhunColors.VioletPrimary else accent,
+                text = if (item.capabilities.canPlayNatively) "Play Now" else "Open in ${item.provider.displayName}",
+                icon = if (item.capabilities.canPlayNatively) Icons.Rounded.PlayArrow else Icons.AutoMirrored.Outlined.OpenInNew,
+                containerColor = if (item.capabilities.canPlayNatively) LocalDhunAccent.current.primary else providerColor,
                 onClick = {
                     if (item.capabilities.canPlayNatively) {
                         onPlayNative(item)
@@ -162,19 +146,16 @@ fun LinkPreviewScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 DhunOutlinedButton(
-                    text = if (isFavourite) "Saved" else "Favourite",
+                    text = if (isFavourite) "Saved" else "Save",
                     icon = if (isFavourite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
                     onClick = { onToggleFavourite(item) },
                     modifier = Modifier.weight(1f)
                 )
                 DhunOutlinedButton(
                     text = "Playlist",
-                    icon = Icons.Outlined.PlaylistAdd,
+                    icon = Icons.AutoMirrored.Outlined.PlaylistAdd,
                     onClick = { onAddToPlaylist(item) },
                     modifier = Modifier.weight(1f)
                 )
@@ -183,7 +164,7 @@ fun LinkPreviewScreen(
             if (item.capabilities.canPlayNatively) {
                 DhunOutlinedButton(
                     text = "Add to Queue",
-                    icon = Icons.Outlined.QueueMusic,
+                    icon = Icons.AutoMirrored.Outlined.QueueMusic,
                     onClick = {
                         if (onAddToQueue(item)) {
                             Toast.makeText(context, "Added to queue", Toast.LENGTH_SHORT).show()
@@ -194,18 +175,13 @@ fun LinkPreviewScreen(
             }
 
             DhunCard {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("Playback Capabilities", style = MaterialTheme.typography.titleSmall, color = DhunColors.TextPrimary)
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Playback availability", style = MaterialTheme.typography.titleSmall, color = DhunColors.TextPrimary)
                     Text(item.capabilities.capabilitySummary, style = MaterialTheme.typography.bodySmall, color = DhunColors.TextSecondary)
                     if (!item.description.isNullOrBlank()) {
                         Spacer(Modifier.height(4.dp))
-                        Text("Description", style = MaterialTheme.typography.titleSmall, color = DhunColors.TextPrimary)
-                        Text(item.description, style = MaterialTheme.typography.bodySmall, color = DhunColors.TextSecondary)
+                        Text(item.description, style = MaterialTheme.typography.bodySmall, color = DhunColors.TextMuted)
                     }
-                    Spacer(Modifier.height(4.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -214,15 +190,15 @@ fun LinkPreviewScreen(
                         Text(
                             text = item.sourceUrl,
                             style = MaterialTheme.typography.bodySmall,
-                            color = DhunColors.VioletBright,
+                            color = LocalDhunAccent.current.light,
                             modifier = Modifier.weight(1f),
                             maxLines = 2
                         )
                         IconButton(onClick = {
                             clipboard.setText(AnnotatedString(item.sourceUrl))
-                            Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Copied link", Toast.LENGTH_SHORT).show()
                         }) {
-                            Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy link", tint = DhunColors.TextSecondary, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy", tint = DhunColors.TextSecondary, modifier = Modifier.size(18.dp))
                         }
                     }
                 }

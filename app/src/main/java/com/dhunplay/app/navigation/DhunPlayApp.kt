@@ -9,26 +9,21 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,7 +37,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +55,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.dhunplay.app.core.designsystem.DhunColors
+import com.dhunplay.app.core.designsystem.LocalDhunAccent
 import com.dhunplay.app.core.designsystem.PlaylistPickerSheet
 import com.dhunplay.app.data.local.PreferencesManager
 import com.dhunplay.app.data.repository.LibraryRepository
@@ -68,6 +63,7 @@ import com.dhunplay.app.domain.model.MediaItem
 import com.dhunplay.app.domain.model.PlaybackState
 import com.dhunplay.app.domain.model.Playlist
 import com.dhunplay.app.domain.model.UserPreferences
+import com.dhunplay.app.feature.explore.ExploreScreen
 import com.dhunplay.app.feature.home.HomeScreen
 import com.dhunplay.app.feature.library.LibraryScreen
 import com.dhunplay.app.feature.library.PlaylistDetailScreen
@@ -75,11 +71,8 @@ import com.dhunplay.app.feature.onboarding.OnboardingScreen
 import com.dhunplay.app.feature.player.MiniPlayer
 import com.dhunplay.app.feature.player.NowPlayingScreen
 import com.dhunplay.app.feature.preview.LinkPreviewScreen
-import com.dhunplay.app.feature.search.SearchScreen
 import com.dhunplay.app.feature.settings.SettingsScreen
-import com.dhunplay.app.feature.spotify.SpotifyHubScreen
 import com.dhunplay.app.feature.universal.UniversalLinkScreen
-import com.dhunplay.app.feature.youtube.YouTubeHubScreen
 import com.dhunplay.app.playback.UnifiedPlayerManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,12 +85,10 @@ import javax.inject.Inject
 
 sealed class DhunRoute(val route: String) {
     data object Home : DhunRoute("home")
-    data object Search : DhunRoute("search")
-    data object Universal : DhunRoute("universal")
+    data object Explore : DhunRoute("explore")
+    data object LinkPlayer : DhunRoute("link_player")
     data object Library : DhunRoute("library")
     data object Settings : DhunRoute("settings")
-    data object YouTubeHub : DhunRoute("youtube_hub")
-    data object SpotifyHub : DhunRoute("spotify_hub")
     data object LinkPreview : DhunRoute("link_preview")
     data object PlaylistDetail : DhunRoute("playlist/{playlistId}") {
         fun create(id: Long) = "playlist/$id"
@@ -111,12 +102,12 @@ private data class BottomNavTab(
     val unselectedIcon: ImageVector
 )
 
+/** Exactly 4 primary navigation destinations (Settings is top-bar only; Search lives in Explore). */
 private val BOTTOM_TABS = listOf(
     BottomNavTab(DhunRoute.Home.route, "Home", Icons.Rounded.Home, Icons.Outlined.Home),
-    BottomNavTab(DhunRoute.Search.route, "Search", Icons.Rounded.Search, Icons.Outlined.Search),
-    BottomNavTab(DhunRoute.Universal.route, "Universal", Icons.Rounded.Link, Icons.Outlined.Link),
-    BottomNavTab(DhunRoute.Library.route, "Library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic),
-    BottomNavTab(DhunRoute.Settings.route, "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings)
+    BottomNavTab(DhunRoute.Explore.route, "Explore", Icons.Rounded.Explore, Icons.Outlined.Explore),
+    BottomNavTab(DhunRoute.LinkPlayer.route, "Link Player", Icons.Rounded.Link, Icons.Outlined.Link),
+    BottomNavTab(DhunRoute.Library.route, "Library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic)
 )
 
 @HiltViewModel
@@ -194,16 +185,14 @@ fun DhunPlayApp(
     val currentRoute = backStackEntry?.destination?.route
 
     var showNowPlaying by remember { mutableStateOf(false) }
-    var pendingUniversalUrl by remember { mutableStateOf<String?>(null) }
+    var openQueueOnExpand by remember { mutableStateOf(false) }
+    var pendingLinkUrl by remember { mutableStateOf<String?>(null) }
     var libraryInitialTab by remember { mutableIntStateOf(0) }
     var playlistPickerTarget by remember { mutableStateOf<MediaItem?>(null) }
 
-    // Navigate straight to Universal tab when a link is shared into DhunPlay
-    LaunchedEffect(sharedUrl) {
-        if (!sharedUrl.isNullOrBlank()) {
-            pendingUniversalUrl = sharedUrl
-            onConsumeSharedUrl()
-            navController.navigate(DhunRoute.Universal.route) {
+    fun navigateTopTab(route: String) {
+        if (currentRoute != route) {
+            navController.navigate(route) {
                 popUpTo(DhunRoute.Home.route) { saveState = true }
                 launchSingleTop = true
                 restoreState = true
@@ -211,15 +200,23 @@ fun DhunPlayApp(
         }
     }
 
-    // Open Now Playing sheet if tapped from media notification
+    // Shared links open Link Player and resolve into preview (never immediate redirect)
+    LaunchedEffect(sharedUrl) {
+        if (!sharedUrl.isNullOrBlank()) {
+            pendingLinkUrl = sharedUrl
+            onConsumeSharedUrl()
+            navigateTopTab(DhunRoute.LinkPlayer.route)
+        }
+    }
+
     LaunchedEffect(openPlayerRequest) {
         if (openPlayerRequest) {
+            openQueueOnExpand = false
             showNowPlaying = true
             onConsumeOpenPlayerRequest()
         }
     }
 
-    // Surface playback errors cleanly
     LaunchedEffect(playbackState.errorMessage) {
         playbackState.errorMessage?.let { msg ->
             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
@@ -251,72 +248,60 @@ fun DhunPlayApp(
             composable(DhunRoute.Home.route) {
                 HomeScreen(
                     currentMediaId = playbackState.currentMedia?.id,
-                    onNavigateToSearch = {
-                        navController.navigate(DhunRoute.Search.route) {
-                            popUpTo(DhunRoute.Home.route) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
+                    onOpenExploreSearch = { navigateTopTab(DhunRoute.Explore.route) },
+                    onOpenLinkPlayer = { url ->
+                        pendingLinkUrl = url
+                        navigateTopTab(DhunRoute.LinkPlayer.route)
                     },
-                    onNavigateToUniversal = { url ->
-                        pendingUniversalUrl = url
-                        navController.navigate(DhunRoute.Universal.route) {
-                            popUpTo(DhunRoute.Home.route) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
+                    onOpenLibraryTab = { idx ->
+                        libraryInitialTab = idx
+                        navigateTopTab(DhunRoute.Library.route)
                     },
-                    onNavigateToLibrary = { tabIdx ->
-                        libraryInitialTab = tabIdx
-                        navController.navigate(DhunRoute.Library.route) {
-                            popUpTo(DhunRoute.Home.route) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
+                    onOpenSettings = { navController.navigate(DhunRoute.Settings.route) },
+                    onOpenPreview = { item ->
+                        shellViewModel.setPreviewItem(item)
+                        navController.navigate(DhunRoute.LinkPreview.route)
                     },
-                    onNavigateToSettings = {
-                        navController.navigate(DhunRoute.Settings.route) {
-                            popUpTo(DhunRoute.Home.route) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
+                    onOpenNowPlaying = {
+                        openQueueOnExpand = false
+                        showNowPlaying = true
                     },
-                    onNavigateToYouTubeHub = { navController.navigate(DhunRoute.YouTubeHub.route) },
-                    onNavigateToSpotifyHub = { navController.navigate(DhunRoute.SpotifyHub.route) },
-                    onOpenNowPlaying = { showNowPlaying = true },
                     onAddToPlaylist = { playlistPickerTarget = it },
                     hasAudioPermission = hasAudioPermission,
                     onRequestAudioPermission = onRequestAudioPermission
                 )
             }
 
-            composable(DhunRoute.Search.route) {
-                SearchScreen(
+            composable(DhunRoute.Explore.route) {
+                ExploreScreen(
                     currentMediaId = playbackState.currentMedia?.id,
-                    onOpenNowPlaying = { showNowPlaying = true },
-                    onAddToPlaylist = { playlistPickerTarget = it },
-                    onNavigateToUniversal = {
-                        navController.navigate(DhunRoute.Universal.route) { launchSingleTop = true }
+                    onOpenPreview = { item ->
+                        shellViewModel.setPreviewItem(item)
+                        navController.navigate(DhunRoute.LinkPreview.route)
                     },
-                    onNavigateToSettings = {
-                        navController.navigate(DhunRoute.Settings.route) { launchSingleTop = true }
-                    }
+                    onOpenNowPlaying = {
+                        openQueueOnExpand = false
+                        showNowPlaying = true
+                    },
+                    onOpenLinkPlayer = { navigateTopTab(DhunRoute.LinkPlayer.route) },
+                    onAddToPlaylist = { playlistPickerTarget = it }
                 )
             }
 
-            composable(DhunRoute.Universal.route) {
+            composable(DhunRoute.LinkPlayer.route) {
                 UniversalLinkScreen(
-                    initialUrl = pendingUniversalUrl,
-                    onConsumeInitialUrl = { pendingUniversalUrl = null },
-                    onOpenNowPlaying = { showNowPlaying = true },
+                    initialUrl = pendingLinkUrl,
+                    onConsumeInitialUrl = { pendingLinkUrl = null },
+                    onOpenNowPlaying = {
+                        openQueueOnExpand = false
+                        showNowPlaying = true
+                    },
                     onOpenFullPreview = { item ->
                         shellViewModel.setPreviewItem(item)
                         navController.navigate(DhunRoute.LinkPreview.route)
                     },
                     onAddToPlaylist = { playlistPickerTarget = it },
-                    onNavigateToSettings = {
-                        navController.navigate(DhunRoute.Settings.route) { launchSingleTop = true }
-                    }
+                    onOpenSettings = { navController.navigate(DhunRoute.Settings.route) }
                 )
             }
 
@@ -326,11 +311,18 @@ fun DhunPlayApp(
                     currentMediaId = playbackState.currentMedia?.id,
                     hasAudioPermission = hasAudioPermission,
                     onRequestAudioPermission = onRequestAudioPermission,
-                    onOpenNowPlaying = { showNowPlaying = true },
+                    onOpenNowPlaying = {
+                        openQueueOnExpand = false
+                        showNowPlaying = true
+                    },
+                    onOpenPreview = { item ->
+                        shellViewModel.setPreviewItem(item)
+                        navController.navigate(DhunRoute.LinkPreview.route)
+                    },
                     onOpenPlaylist = { id -> navController.navigate(DhunRoute.PlaylistDetail.create(id)) },
-                    onNavigateToUniversal = { url ->
-                        pendingUniversalUrl = url
-                        navController.navigate(DhunRoute.Universal.route) { launchSingleTop = true }
+                    onOpenLinkPlayer = { url ->
+                        pendingLinkUrl = url
+                        navigateTopTab(DhunRoute.LinkPlayer.route)
                     },
                     onAddToPlaylist = { playlistPickerTarget = it }
                 )
@@ -339,35 +331,8 @@ fun DhunPlayApp(
             composable(DhunRoute.Settings.route) {
                 SettingsScreen(
                     hasAudioPermission = hasAudioPermission,
-                    onRequestAudioPermission = onRequestAudioPermission,
-                    onNavigateToYouTubeHub = { navController.navigate(DhunRoute.YouTubeHub.route) },
-                    onNavigateToSpotifyHub = { navController.navigate(DhunRoute.SpotifyHub.route) }
-                )
-            }
-
-            composable(DhunRoute.YouTubeHub.route) {
-                YouTubeHubScreen(
                     onBack = { navController.popBackStack() },
-                    onNavigateToUniversal = {
-                        navController.navigate(DhunRoute.Universal.route) { launchSingleTop = true }
-                    },
-                    onNavigateToSettings = {
-                        navController.navigate(DhunRoute.Settings.route) { launchSingleTop = true }
-                    },
-                    onAddToPlaylist = { playlistPickerTarget = it }
-                )
-            }
-
-            composable(DhunRoute.SpotifyHub.route) {
-                SpotifyHubScreen(
-                    onBack = { navController.popBackStack() },
-                    onNavigateToUniversal = {
-                        navController.navigate(DhunRoute.Universal.route) { launchSingleTop = true }
-                    },
-                    onNavigateToSettings = {
-                        navController.navigate(DhunRoute.Settings.route) { launchSingleTop = true }
-                    },
-                    onAddToPlaylist = { playlistPickerTarget = it }
+                    onRequestAudioPermission = onRequestAudioPermission
                 )
             }
 
@@ -379,6 +344,7 @@ fun DhunPlayApp(
                         onBack = { navController.popBackStack() },
                         onPlayNative = { media ->
                             shellViewModel.playerManager.playItem(media)
+                            openQueueOnExpand = false
                             showNowPlaying = true
                         },
                         onAddToQueue = { shellViewModel.playerManager.addToQueue(it) },
@@ -398,12 +364,19 @@ fun DhunPlayApp(
                     playlistId = playlistId,
                     currentMediaId = playbackState.currentMedia?.id,
                     onBack = { navController.popBackStack() },
-                    onOpenNowPlaying = { showNowPlaying = true }
+                    onOpenPreview = { item ->
+                        shellViewModel.setPreviewItem(item)
+                        navController.navigate(DhunRoute.LinkPreview.route)
+                    },
+                    onOpenNowPlaying = {
+                        openQueueOnExpand = false
+                        showNowPlaying = true
+                    }
                 )
             }
         }
 
-        // Persistent Mini-Player + 5-Tab Bottom Bar
+        // Persistent Mini-Player + 4-Tab Navigation Bar
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -415,40 +388,40 @@ fun DhunPlayApp(
                 enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                 exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
             ) {
-                Box(modifier = Modifier.padding(bottom = 8.dp)) {
+                Box(modifier = Modifier.padding(bottom = 6.dp)) {
                     MiniPlayer(
                         state = playbackState,
-                        onOpenFullPlayer = { showNowPlaying = true },
+                        dynamicArtworkColors = prefs.dynamicArtworkColors,
+                        onOpenFullPlayer = {
+                            openQueueOnExpand = false
+                            showNowPlaying = true
+                        },
                         onTogglePlayPause = shellViewModel.playerManager::togglePlayPause,
-                        onNext = shellViewModel.playerManager::next
+                        onOpenQueue = {
+                            openQueueOnExpand = true
+                            showNowPlaying = true
+                        }
                     )
                 }
             }
 
             if (isPrimaryTab) {
-                HorizontalDivider(color = DhunColors.BorderSubtle.copy(alpha = 0.7f))
+                HorizontalDivider(color = DhunColors.BorderSubtle)
                 NavigationBar(
-                    containerColor = DhunColors.AmoledBlack.copy(alpha = 0.96f),
+                    containerColor = MaterialTheme.colorScheme.background,
                     tonalElevation = 0.dp
                 ) {
+                    val accent = LocalDhunAccent.current
                     BOTTOM_TABS.forEach { tab ->
                         val selected = currentRoute == tab.route
                         NavigationBarItem(
                             selected = selected,
-                            onClick = {
-                                if (currentRoute != tab.route) {
-                                    navController.navigate(tab.route) {
-                                        popUpTo(DhunRoute.Home.route) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                }
-                            },
+                            onClick = { navigateTopTab(tab.route) },
                             icon = {
                                 Icon(
                                     imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                     contentDescription = tab.label,
-                                    modifier = Modifier.size(23.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             },
                             label = {
@@ -459,9 +432,9 @@ fun DhunPlayApp(
                                 )
                             },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = DhunColors.VioletBright,
-                                selectedTextColor = DhunColors.VioletBright,
-                                indicatorColor = DhunColors.VioletGlow,
+                                selectedIconColor = accent.light,
+                                selectedTextColor = DhunColors.TextPrimary,
+                                indicatorColor = Color.Transparent,
                                 unselectedIconColor = DhunColors.TextMuted,
                                 unselectedTextColor = DhunColors.TextMuted
                             )
@@ -471,7 +444,6 @@ fun DhunPlayApp(
             }
         }
 
-        // Full-screen Now Playing Player Overlay
         AnimatedVisibility(
             visible = showNowPlaying,
             enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
@@ -479,9 +451,15 @@ fun DhunPlayApp(
         ) {
             NowPlayingScreen(
                 state = playbackState,
+                dynamicArtworkColors = prefs.dynamicArtworkColors,
                 isFavourite = playbackState.currentMedia?.id in favouriteIds,
-                onDismiss = { showNowPlaying = false },
+                openQueueInitially = openQueueOnExpand,
+                onDismiss = {
+                    showNowPlaying = false
+                    openQueueOnExpand = false
+                },
                 onTogglePlayPause = shellViewModel.playerManager::togglePlayPause,
+                onRetry = shellViewModel.playerManager::retryCurrent,
                 onSeekTo = shellViewModel.playerManager::seekTo,
                 onNext = shellViewModel.playerManager::next,
                 onPrevious = shellViewModel.playerManager::previous,
@@ -491,6 +469,7 @@ fun DhunPlayApp(
                 onToggleFavourite = shellViewModel::toggleFavourite,
                 onAddToPlaylist = { playlistPickerTarget = it },
                 onJumpToQueueIndex = shellViewModel.playerManager::jumpToQueueIndex,
+                onMoveQueueItem = shellViewModel.playerManager::moveQueueItem,
                 onRemoveFromQueue = shellViewModel.playerManager::removeFromQueue,
                 onClearQueue = shellViewModel.playerManager::clearQueue
             )
@@ -510,7 +489,7 @@ fun DhunPlayApp(
             onCreateNewPlaylist = { name ->
                 shellViewModel.createPlaylistAndAdd(name, target)
                 playlistPickerTarget = null
-                Toast.makeText(context, "Created \"$name\" and added item", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Created \"$name\"", Toast.LENGTH_SHORT).show()
             }
         )
     }

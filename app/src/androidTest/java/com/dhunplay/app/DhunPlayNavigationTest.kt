@@ -16,19 +16,22 @@ class DhunPlayNavigationTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun onboardingOrHomeLaunchesCleanly() {
-        // Either Onboarding ("Skip") or Home ("DhunPlay") should be displayed on cold launch.
-        val hasOnboarding = runCatching {
+    fun fourTabNavigationWorksCleanly() {
+        runCatching {
             composeRule.onNodeWithText("Skip").assertIsDisplayed()
             composeRule.onNodeWithText("Skip").performClick()
-        }.isSuccess
+        }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("DhunPlay").assertIsDisplayed()
+        composeRule.onNodeWithText("Home").assertIsDisplayed()
+        composeRule.onNodeWithText("Explore").assertIsDisplayed()
+        composeRule.onNodeWithText("Link Player").assertIsDisplayed()
+        composeRule.onNodeWithText("Library").assertIsDisplayed()
 
-        if (hasOnboarding) {
-            composeRule.onNodeWithText("Universal").performClick()
-            composeRule.onNodeWithText("Universal Link Player").assertIsDisplayed()
-        }
+        composeRule.onNodeWithText("Link Player").performClick()
+        composeRule.onNodeWithText("Preview Link").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Library").performClick()
+        composeRule.onNodeWithText("On Device").assertIsDisplayed()
     }
 }

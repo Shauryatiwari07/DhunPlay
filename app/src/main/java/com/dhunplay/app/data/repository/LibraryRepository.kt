@@ -1,5 +1,6 @@
 package com.dhunplay.app.data.repository
 
+import com.dhunplay.app.core.database.DhunPlayDatabase
 import com.dhunplay.app.core.database.dao.FavouriteDao
 import com.dhunplay.app.core.database.dao.HistoryDao
 import com.dhunplay.app.core.database.dao.MediaDao
@@ -20,13 +21,16 @@ import com.dhunplay.app.domain.model.MediaType
 import com.dhunplay.app.domain.model.Playlist
 import com.dhunplay.app.domain.model.ProviderType
 import com.dhunplay.app.domain.model.RecentLinkEntry
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class LibraryRepository @Inject constructor(
+    private val database: DhunPlayDatabase,
     private val mediaDao: MediaDao,
     private val favouriteDao: FavouriteDao,
     private val playlistDao: PlaylistDao,
@@ -196,6 +200,13 @@ class LibraryRepository @Inject constructor(
         if (clean.isNotBlank()) {
             recentSearchDao.upsertSearch(RecentSearchEntity(query = clean, searchedAtMs = System.currentTimeMillis()))
         }
+    }
+
+    suspend fun getMediaById(id: String): MediaItem? =
+        mediaDao.getById(id)?.toDomain()
+
+    suspend fun clearAllData() = withContext(Dispatchers.IO) {
+        database.clearAllTables()
     }
 
     suspend fun deleteSearch(query: String) = recentSearchDao.deleteSearch(query)

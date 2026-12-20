@@ -2,9 +2,10 @@ package com.dhunplay.app.feature.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dhunplay.app.data.local.PreferencesManager
 import com.dhunplay.app.data.repository.LibraryRepository
+import com.dhunplay.app.domain.model.HomeSectionVisibility
 import com.dhunplay.app.domain.model.MediaItem
-import com.dhunplay.app.domain.model.ProviderType
 import com.dhunplay.app.domain.model.RecentLinkEntry
 import com.dhunplay.app.playback.UnifiedPlayerManager
 import com.dhunplay.app.providers.ProviderCredentials
@@ -21,21 +22,24 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class HomeUiState(
+    val continueItem: MediaItem? = null,
+    val continuePositionMs: Long = 0L,
     val recentlyPlayed: List<MediaItem> = emptyList(),
     val recentLinks: List<RecentLinkEntry> = emptyList(),
     val localTracks: List<MediaItem> = emptyList(),
     val trendingMusic: List<MediaItem> = emptyList(),
-    val trendingMessage: String? = null,
+    val trendingError: String? = null,
     val isLoadingTrending: Boolean = false,
     val favouriteIds: Set<String> = emptySet(),
     val isYouTubeConfigured: Boolean = false,
     val isSpotifyConnected: Boolean = false,
-    val isSpotifyConfigured: Boolean = false
+    val sections: HomeSectionVisibility = HomeSectionVisibility()
 )
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
+    private val preferencesManager: PreferencesManager,
     private val localMediaProvider: LocalMediaProvider,
     private val youTubeProvider: YouTubeProvider,
     private val spotifyAuthManager: SpotifyAuthManager,
@@ -45,34 +49,47 @@ class HomeViewModel @Inject constructor(
 
     private val _localTracks = MutableStateFlow<List<MediaItem>>(emptyList())
     private val _trending = MutableStateFlow<List<MediaItem>>(emptyList())
-    private val _trendingMsg = MutableStateFlow<String?>(null)
+    private val _trendingError = MutableStateFlow<String?>(null)
     private val _loadingTrending = MutableStateFlow(false)
+    private val _continueItem = MutableStateFlow<MediaItem?>(null)
 
     val uiState: StateFlow<HomeUiState> = combine(
         libraryRepository.observeRecentlyPlayed(10),
-        libraryRepository.observeRecentLinks(8),
+        libraryRepository.observeRecentLinks(6),
         libraryRepository.observeFavouriteIds(),
-        _localTracks,
-        combine(_trending, _trendingMsg, _loadingTrending, spotifyAuthManager.isConnected) { trend, msg, load, spConn ->
-            TrendingBundle(trend, msg, load, spConn)
+        combine(_localTracks, _trending, _trendingError, _loadingTrending) { l, t, e, load ->
+            DiscoveryBundle(l, t, e, load)
+        },
+        combine(preferencesManager.preferencesFlow, _continueItem, spotifyAuthManager.isConnected) { prefs, cont, spConn ->
+            PrefsBundle(prefs, cont, spConn)
         }
-    ) { recent, links, favIds, local, bundle ->
+    ) { recent, links, favIds, disc, prefsBundle ->
         HomeUiState(
+            continueItem = if (prefsBundle.prefs.resumePlayback) prefsBundle.continueItem else null,
+            continuePositionMs = prefsBundle.prefs.lastPlayedPositionMs,
             recentlyPlayed = recent,
             recentLinks = links,
-            localTracks = local.take(10),
-            trendingMusic = bundle.items,
-            trendingMessage = bundle.message,
-            isLoadingTrending = bundle.isLoading,
+            localTracks = disc.local.take(6),
+            trendingMusic = disc.trending,
+            trendingError = disc.trendingError,
+            isLoadingTrending = disc.isLoading,
             favouriteIds = favIds,
             isYouTubeConfigured = credentials.getYouTubeApiKey().isNotBlank(),
-            isSpotifyConnected = bundle.spotifyConnected,
-            isSpotifyConfigured = credentials.getSpotifyClientId().isNotBlank()
+            isSpotifyConnected = prefsBundle.spotifyConnected,
+            sections = prefsBundle.prefs.homeSections
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
     init {
         refresh()
+        viewModelScope.launch {
+            preferencesManager.preferencesFlow.collect { prefs ->
+                val id = prefs.lastPlayedMediaId
+                _continueItem.value = if (prefs.resumePlayback && !id.isNullOrBlank()) {
+                    libraryRepository.getMediaById(id)
+                } else null
+            }
+        }
     }
 
     fun refresh() {
@@ -89,38 +106,38 @@ class HomeViewModel @Inject constructor(
     fun refreshTrendingMusic() {
         if (credentials.getYouTubeApiKey().isBlank()) {
             _trending.value = emptyList()
-            _trendingMsg.value = null
+            _trendingError.value = null
             return
         }
         viewModelScope.launch {
             _loadingTrending.value = true
-            _trendingMsg.value = null
+            _trendingError.value = null
             youTubeProvider.fetchTrendingMusic(10)
                 .onSuccess { _trending.value = it }
-                .onFailure { _trendingMsg.value = it.message }
+                .onFailure { _trendingError.value = it.message }
             _loadingTrending.value = false
         }
     }
 
-    fun playLocal(item: MediaItem) {
+    fun playLocal(item: MediaItem, startPositionMs: Long = 0L) {
         val queue = _localTracks.value.ifEmpty { listOf(item) }
-        playerManager.playItem(item, queue)
+        playerManager.playItem(item, queue, startPositionMs)
     }
 
     fun toggleFavourite(item: MediaItem) {
         viewModelScope.launch { libraryRepository.toggleFavourite(item) }
     }
 
-    fun recordExternalOpen(item: MediaItem) {
-        viewModelScope.launch { libraryRepository.recordHistory(item, "OPENED_EXTERNAL") }
-    }
+    private data class DiscoveryBundle(
+        val local: List<MediaItem>,
+        val trending: List<MediaItem>,
+        val trendingError: String?,
+        val isLoading: Boolean
+    )
 
-    fun providerLabel(provider: ProviderType): String = provider.displayName
-
-    private data class TrendingBundle(
-        val items: List<MediaItem>,
-        val message: String?,
-        val isLoading: Boolean,
+    private data class PrefsBundle(
+        val prefs: com.dhunplay.app.domain.model.UserPreferences,
+        val continueItem: MediaItem?,
         val spotifyConnected: Boolean
     )
 }

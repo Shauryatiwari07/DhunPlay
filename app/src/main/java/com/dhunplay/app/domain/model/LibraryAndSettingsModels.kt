@@ -38,6 +38,7 @@ data class PlaybackState(
     val queue: List<MediaItem> = emptyList(),
     val currentIndex: Int = -1,
     val isPlaying: Boolean = false,
+    val playWhenReady: Boolean = false,
     val isBuffering: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
@@ -53,20 +54,91 @@ data class PlaybackState(
 
 enum class ThemeMode(val displayName: String) {
     AMOLED("AMOLED Black"),
-    CHARCOAL("Charcoal Dark"),
-    SYSTEM("Follow System")
+    CHARCOAL("Dark"),
+    SYSTEM("System Default")
 }
+
+enum class AccentPalette(val displayName: String, val primaryHex: Long, val lightHex: Long, val deepHex: Long) {
+    VIOLET("Violet", 0xFF8B5CF6, 0xFFA78BFA, 0xFF5B21B6),
+    INDIGO("Indigo", 0xFF6366F1, 0xFF818CF8, 0xFF3730A3),
+    EMERALD("Emerald", 0xFF10B981, 0xFF34D399, 0xFF065F46),
+    ROSE("Rose", 0xFFF43F5E, 0xFFFB7185, 0xFF9F1239),
+    AMBER("Amber", 0xFFF59E0B, 0xFFFBBF24, 0xFF92400E);
+
+    companion object {
+        fun fromName(raw: String?): AccentPalette =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: VIOLET
+    }
+}
+
+enum class UiDensity(val displayName: String) {
+    COMFORTABLE("Comfortable"),
+    COMPACT("Compact");
+
+    companion object {
+        fun fromName(raw: String?): UiDensity =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: COMFORTABLE
+    }
+}
+
+enum class LocalSortOrder(val displayName: String) {
+    DATE_ADDED("Recently Added"),
+    TITLE("Name"),
+    ARTIST("Artist"),
+    DURATION("Duration")
+}
+
+data class HomeSectionVisibility(
+    val showContinueListening: Boolean = true,
+    val showRecentlyPlayed: Boolean = true,
+    val showDiscovery: Boolean = true,
+    val showDeviceMusic: Boolean = true,
+    val showRecentLinks: Boolean = true
+)
 
 data class UserPreferences(
     val onboardingCompleted: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.AMOLED,
-    val dynamicAccents: Boolean = true,
-    val reducedAnimations: Boolean = false,
+    val accentPalette: AccentPalette = AccentPalette.VIOLET,
+    val dynamicArtworkColors: Boolean = true,
+    val uiDensity: UiDensity = UiDensity.COMFORTABLE,
     val autoPlayNext: Boolean = true,
+    val resumePlayback: Boolean = true,
+    val skipSilenceEnabled: Boolean = false,
+    val pauseOnHeadphoneDisconnect: Boolean = true,
     val defaultPlaybackSpeed: Float = 1.0f,
-    val mediaNotificationsEnabled: Boolean = true,
     val clearQueueOnExit: Boolean = false,
-    val clipboardHintEnabled: Boolean = true
+    val eqPresetIndex: Int = -1,
+    val bassBoostStrength: Int = 0, // 0..1000
+    val virtualizerStrength: Int = 0, // 0..1000
+    val lastPlayedMediaId: String? = null,
+    val lastPlayedPositionMs: Long = 0L,
+    val homeSections: HomeSectionVisibility = HomeSectionVisibility()
+)
+
+data class AudioEffectsStatus(
+    val isAttachedToSession: Boolean = false,
+    val isEqualizerSupported: Boolean = false,
+    val presetNames: List<String> = emptyList(),
+    val currentPresetIndex: Int = -1,
+    val isBassBoostSupported: Boolean = false,
+    val bassBoostStrength: Int = 0,
+    val isVirtualizerSupported: Boolean = false,
+    val virtualizerStrength: Int = 0
+)
+
+data class LocalAudioFile(
+    val media: MediaItem,
+    val folderName: String,
+    val dateAddedSec: Long,
+    val sizeBytes: Long = 0L
+)
+
+data class LocalGroup(
+    val name: String,
+    val trackCount: Int,
+    val artworkUrl: String? = null,
+    val tracks: List<MediaItem> = emptyList()
 )
 
 data class SpotifyProfile(

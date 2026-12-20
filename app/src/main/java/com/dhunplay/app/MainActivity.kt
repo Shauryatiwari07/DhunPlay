@@ -68,7 +68,11 @@ class MainActivity : ComponentActivity() {
             val shellVm: AppShellViewModel = hiltViewModel()
             val prefs by shellVm.preferences.collectAsStateWithLifecycle()
 
-            DhunPlayTheme(themeMode = prefs.themeMode) {
+            DhunPlayTheme(
+                themeMode = prefs.themeMode,
+                accentPalette = prefs.accentPalette,
+                uiDensity = prefs.uiDensity
+            ) {
                 DhunPlayApp(
                     sharedUrl = incomingSharedUrl,
                     onConsumeSharedUrl = { incomingSharedUrl = null },

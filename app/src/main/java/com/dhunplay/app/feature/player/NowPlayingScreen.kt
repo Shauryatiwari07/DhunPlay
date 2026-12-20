@@ -20,22 +20,26 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.PlaylistAdd
-import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,9 +70,10 @@ import androidx.compose.ui.unit.dp
 import com.dhunplay.app.core.common.ExternalAppLauncher
 import com.dhunplay.app.core.common.formatDuration
 import com.dhunplay.app.core.designsystem.DhunArtwork
-import com.dhunplay.app.core.designsystem.DhunCard
 import com.dhunplay.app.core.designsystem.DhunColors
+import com.dhunplay.app.core.designsystem.DhunOutlinedButton
 import com.dhunplay.app.core.designsystem.EmptyStateCard
+import com.dhunplay.app.core.designsystem.LocalDhunAccent
 import com.dhunplay.app.core.designsystem.ProviderBadge
 import com.dhunplay.app.domain.model.MediaItem
 import com.dhunplay.app.domain.model.PlaybackState
@@ -78,9 +83,12 @@ import com.dhunplay.app.domain.model.RepeatMode
 @Composable
 fun NowPlayingScreen(
     state: PlaybackState,
+    dynamicArtworkColors: Boolean,
     isFavourite: Boolean,
+    openQueueInitially: Boolean = false,
     onDismiss: () -> Unit,
     onTogglePlayPause: () -> Unit,
+    onRetry: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
@@ -90,17 +98,19 @@ fun NowPlayingScreen(
     onToggleFavourite: (MediaItem) -> Unit,
     onAddToPlaylist: (MediaItem) -> Unit,
     onJumpToQueueIndex: (Int) -> Unit,
+    onMoveQueueItem: (Int, Int) -> Unit,
     onRemoveFromQueue: (Int) -> Unit,
     onClearQueue: () -> Unit
 ) {
     val context = LocalContext.current
     val media = state.currentMedia
-    var showQueue by remember { mutableStateOf(false) }
+    var showQueue by remember(openQueueInitially) { mutableStateOf(openQueueInitially) }
     var showSpeedMenu by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
     var dragProgress by remember { mutableFloatStateOf(0f) }
 
-    val targetAccent = if (media != null) DhunColors.forProvider(media.provider) else DhunColors.VioletPrimary
+    val baseAccent = LocalDhunAccent.current.primary
+    val targetAccent = if (dynamicArtworkColors && media != null) DhunColors.forProvider(media.provider) else baseAccent
     val animatedAccent by animateColorAsState(targetAccent, label = "player_accent")
 
     Box(
@@ -109,7 +119,7 @@ fun NowPlayingScreen(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        animatedAccent.copy(alpha = 0.28f),
+                        animatedAccent.copy(alpha = 0.22f),
                         DhunColors.CharcoalBase,
                         DhunColors.AmoledBlack
                     )
@@ -119,10 +129,9 @@ fun NowPlayingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 22.dp, vertical = 14.dp),
+                .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -132,31 +141,28 @@ fun NowPlayingScreen(
                     Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Close player", tint = DhunColors.TextPrimary, modifier = Modifier.size(30.dp))
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("NOW PLAYING", style = MaterialTheme.typography.labelSmall, color = DhunColors.TextMuted)
+                    Text("PLAYING FROM", style = MaterialTheme.typography.labelSmall, color = DhunColors.TextMuted)
                     if (media != null) {
-                        Text(media.provider.displayName, style = MaterialTheme.typography.labelMedium, color = animatedAccent)
+                        Text(media.provider.displayName, style = MaterialTheme.typography.labelMedium, color = DhunColors.TextPrimary)
                     }
                 }
                 IconButton(onClick = { showQueue = true }) {
-                    Icon(Icons.Outlined.QueueMusic, contentDescription = "Queue", tint = DhunColors.TextPrimary)
+                    Icon(Icons.AutoMirrored.Outlined.QueueMusic, contentDescription = "Queue", tint = DhunColors.TextPrimary)
                 }
             }
 
             if (media == null) {
                 EmptyStateCard(
                     icon = Icons.Rounded.GraphicEq,
-                    title = "Nothing playing right now",
-                    message = "Select a local song from Home or Library to start listening with full background controls.",
-                    actionLabel = "Close Player",
+                    title = "Nothing playing",
+                    message = "Pick a local audio file from Home or Library.",
+                    actionLabel = "Close",
                     onActionClick = onDismiss
                 )
                 Spacer(Modifier.height(24.dp))
             } else {
-                // Artwork
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     DhunArtwork(
@@ -164,20 +170,38 @@ fun NowPlayingScreen(
                         contentDescription = media.title,
                         provider = media.provider,
                         mediaType = media.mediaType,
-                        modifier = Modifier
-                            .fillMaxWidth(0.88f)
-                            .aspectRatio(1f),
-                        cornerRadius = 26.dp
+                        modifier = Modifier.fillMaxWidth(0.86f).aspectRatio(1f),
+                        cornerRadius = 12.dp
                     )
                 }
 
-                // Metadata + Favourite
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (state.errorMessage != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(DhunColors.Error.copy(alpha = 0.14f))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = state.errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DhunColors.TextPrimary,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 2
+                            )
+                            TextButton(onClick = onRetry) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, tint = DhunColors.TextPrimary, modifier = Modifier.size(16.dp))
+                                Text(" Retry", color = DhunColors.TextPrimary)
+                            }
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
                                 text = media.title,
                                 style = MaterialTheme.typography.headlineSmall,
@@ -199,17 +223,16 @@ fun NowPlayingScreen(
                             Icon(
                                 imageVector = if (isFavourite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
                                 contentDescription = "Toggle favourite",
-                                tint = if (isFavourite) DhunColors.VioletBright else DhunColors.TextSecondary,
-                                modifier = Modifier.size(28.dp)
+                                tint = if (isFavourite) animatedAccent else DhunColors.TextSecondary,
+                                modifier = Modifier.size(26.dp)
                             )
                         }
                     }
 
                     // Progress Slider
                     Column {
-                        val sliderValue = if (isDragging) dragProgress else state.progress
                         Slider(
-                            value = sliderValue,
+                            value = if (isDragging) dragProgress else state.progress,
                             onValueChange = {
                                 isDragging = true
                                 dragProgress = it
@@ -219,22 +242,19 @@ fun NowPlayingScreen(
                                 onSeekTo((dragProgress * state.durationMs).toLong())
                             },
                             colors = SliderDefaults.colors(
-                                thumbColor = animatedAccent,
-                                activeTrackColor = animatedAccent,
+                                thumbColor = DhunColors.TextPrimary,
+                                activeTrackColor = DhunColors.TextPrimary,
                                 inactiveTrackColor = DhunColors.BorderBright
                             )
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             val displayPos = if (isDragging) (dragProgress * state.durationMs).toLong() else state.positionMs
                             Text(formatDuration(displayPos), style = MaterialTheme.typography.labelSmall, color = DhunColors.TextSecondary)
                             Text(formatDuration(state.durationMs), style = MaterialTheme.typography.labelSmall, color = DhunColors.TextSecondary)
                         }
                     }
 
-                    // Transport Controls
+                    // Transport Controls (Spotify-style crisp white circular Play button!)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -247,41 +267,42 @@ fun NowPlayingScreen(
                                 tint = if (state.shuffleEnabled) animatedAccent else DhunColors.TextMuted
                             )
                         }
-                        IconButton(onClick = onPrevious, modifier = Modifier.size(54.dp)) {
+                        IconButton(onClick = onPrevious, modifier = Modifier.size(52.dp)) {
                             Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous", tint = DhunColors.TextPrimary, modifier = Modifier.size(36.dp))
                         }
                         Surface(
-                            modifier = Modifier
-                                .size(74.dp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onTogglePlayPause),
+                            modifier = Modifier.size(68.dp).clip(CircleShape).clickable(onClick = onTogglePlayPause),
                             shape = CircleShape,
-                            color = DhunColors.VioletPrimary
+                            color = Color.White
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (state.isPlaying) "Pause" else "Play",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(40.dp)
-                                )
+                                if (state.isBuffering) {
+                                    CircularProgressIndicator(color = Color.Black, strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
+                                } else {
+                                    Icon(
+                                        imageVector = if (state.isPlaying || state.playWhenReady) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (state.isPlaying) "Pause" else "Play",
+                                        tint = Color.Black,
+                                        modifier = Modifier.size(38.dp)
+                                    )
+                                }
                             }
                         }
-                        IconButton(onClick = onNext, modifier = Modifier.size(54.dp)) {
+                        IconButton(onClick = onNext, modifier = Modifier.size(52.dp)) {
                             Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = DhunColors.TextPrimary, modifier = Modifier.size(36.dp))
                         }
                         IconButton(onClick = onCycleRepeat) {
                             Icon(
                                 imageVector = if (state.repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                                contentDescription = "Repeat mode",
+                                contentDescription = "Repeat",
                                 tint = if (state.repeatMode != RepeatMode.OFF) animatedAccent else DhunColors.TextMuted
                             )
                         }
                     }
 
-                    // Bottom Action Strip
+                    // Bottom utilities
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -296,7 +317,7 @@ fun NowPlayingScreen(
                                 onDismissRequest = { showSpeedMenu = false },
                                 containerColor = DhunColors.SurfaceElevated
                             ) {
-                                listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
+                                listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
                                     DropdownMenuItem(
                                         text = { Text("${speed}x", color = DhunColors.TextPrimary) },
                                         onClick = {
@@ -308,10 +329,10 @@ fun NowPlayingScreen(
                             }
                         }
                         IconButton(onClick = { onAddToPlaylist(media) }) {
-                            Icon(Icons.Outlined.PlaylistAdd, contentDescription = "Add to playlist", tint = DhunColors.TextSecondary)
+                            Icon(Icons.AutoMirrored.Outlined.PlaylistAdd, contentDescription = "Add to playlist", tint = DhunColors.TextSecondary)
                         }
                         IconButton(onClick = { showQueue = true }) {
-                            Icon(Icons.Outlined.QueueMusic, contentDescription = "Open queue", tint = DhunColors.TextSecondary)
+                            Icon(Icons.AutoMirrored.Outlined.QueueMusic, contentDescription = "Queue", tint = DhunColors.TextSecondary)
                         }
                         IconButton(onClick = { ExternalAppLauncher.shareLink(context, media.title, media.sourceUrl) }) {
                             Icon(Icons.Outlined.Share, contentDescription = "Share", tint = DhunColors.TextSecondary)
@@ -331,18 +352,15 @@ fun NowPlayingScreen(
             contentColor = DhunColors.TextPrimary
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Playback Queue (${state.queue.size})", style = MaterialTheme.typography.titleLarge)
+                    Text("Queue (${state.queue.size})", style = MaterialTheme.typography.titleLarge)
                     if (state.queue.isNotEmpty()) {
                         TextButton(onClick = onClearQueue) {
                             Text("Clear", color = DhunColors.Error)
@@ -350,47 +368,56 @@ fun NowPlayingScreen(
                     }
                 }
                 if (state.queue.isEmpty()) {
-                    Text("Your queue is empty.", style = MaterialTheme.typography.bodyMedium, color = DhunColors.TextMuted)
+                    Text("Queue is empty.", style = MaterialTheme.typography.bodyMedium, color = DhunColors.TextMuted)
                 } else {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         itemsIndexed(state.queue) { index, item ->
                             val isCurrent = index == state.currentIndex
-                            DhunCard(
-                                onClick = { onJumpToQueueIndex(index) },
-                                backgroundColor = if (isCurrent) DhunColors.VioletGlow else DhunColors.SurfaceElevated,
-                                borderColor = if (isCurrent) DhunColors.VioletPrimary else DhunColors.BorderSubtle
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isCurrent) DhunColors.SurfaceElevated else Color.Transparent)
+                                    .clickable { onJumpToQueueIndex(index) }
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    DhunArtwork(
-                                        url = item.artworkUrl,
-                                        contentDescription = item.title,
-                                        provider = item.provider,
-                                        modifier = Modifier.size(42.dp),
-                                        cornerRadius = 8.dp
+                                DhunArtwork(
+                                    url = item.artworkUrl,
+                                    contentDescription = item.title,
+                                    provider = item.provider,
+                                    modifier = Modifier.size(40.dp),
+                                    cornerRadius = 6.dp
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        item.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (isCurrent) animatedAccent else DhunColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            item.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = if (isCurrent) DhunColors.VioletBright else DhunColors.TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            item.artist,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = DhunColors.TextSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                    Text(
+                                        item.artist,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = DhunColors.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (index > 0) {
+                                    IconButton(onClick = { onMoveQueueItem(index, index - 1) }, modifier = Modifier.size(28.dp)) {
+                                        Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", tint = DhunColors.TextMuted, modifier = Modifier.size(16.dp))
                                     }
-                                    IconButton(onClick = { onRemoveFromQueue(index) }, modifier = Modifier.size(32.dp)) {
-                                        Icon(Icons.Outlined.Close, contentDescription = "Remove from queue", tint = DhunColors.TextMuted, modifier = Modifier.size(16.dp))
+                                }
+                                if (index < state.queue.lastIndex) {
+                                    IconButton(onClick = { onMoveQueueItem(index, index + 1) }, modifier = Modifier.size(28.dp)) {
+                                        Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", tint = DhunColors.TextMuted, modifier = Modifier.size(16.dp))
                                     }
+                                }
+                                IconButton(onClick = { onRemoveFromQueue(index) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Outlined.Close, contentDescription = "Remove", tint = DhunColors.TextMuted, modifier = Modifier.size(16.dp))
                                 }
                             }
                         }
